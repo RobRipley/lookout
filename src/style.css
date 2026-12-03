@@ -122,6 +122,7 @@
 .treasury-value { font-size: 21px; font-weight: 650; margin: 6px 0 12px; overflow-wrap: anywhere; }
 .treasury-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
 .treasury-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.treasury-copy-status { font-size: 13px; font-weight: 600; margin-top: 8px; }
 .treasury-form { display: grid; gap: 12px; margin-top: 14px; }
 .treasury-form label { display: grid; gap: 5px; font-size: 13px; max-width: 340px; }
 .treasury-form input:not([type=checkbox]) { width: 100%; padding: 8px; border: 1px solid #ccd5e2; border-radius: 5px; }
