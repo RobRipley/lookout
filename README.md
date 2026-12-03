@@ -23,6 +23,7 @@ The source board stays authoritative. Lookout is its readable, shared window.
 - Search, filter blocked work, and open a full-board view with compact cards.
 - Archive completed work, inspect archived cards, and restore eligible tasks.
 - Check source and publication timestamps, spot stale snapshots, and export your boards.
+- Monitor the Lookout canisters and configure automatic top-ups from an ICP and TCYCLES treasury. See [Cycle manager](docs/TREASURY.md).
 - Sign in with Internet Identity. Owners control access; publishers are scoped to individual projects.
 - Use light or dark mode.
 

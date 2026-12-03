@@ -6,8 +6,15 @@ import Runtime "mo:core/Runtime";
 import Sha256 "mo:sha2/Sha256";
 import Text "mo:core/Text";
 import Time "mo:core/Time";
+import Timer "mo:core/Timer";
+import Nat64 "mo:core/Nat64";
+import Nat "mo:core/Nat";
+import Nat8 "mo:core/Nat8";
+import Int "mo:core/Int";
+import Blob "mo:core/Blob";
+import Treasury "Treasury";
 
-persistent actor class Backend(recoveryAdmin : Principal, inviteSecret : Text) {
+persistent actor class Backend(recoveryAdmin : Principal, inviteSecret : Text) = self {
   type Link = { title : Text; url : Text };
   type Card = {
     id : Text;
@@ -976,5 +983,253 @@ persistent actor class Backend(recoveryAdmin : Principal, inviteSecret : Text) {
   public shared query ({ caller }) func cycleBalance() : async Nat {
     requireAdmin(caller);
     Cycles.balance()
+  };
+
+  var treasuryOperator : ?Principal = null;
+  var treasuryFrontend : ?Principal = null;
+  var treasuryTargets : [Treasury.Target] = [];
+  var treasuryHistory : [Treasury.Topup] = [];
+  var treasuryConversion : ?Treasury.Conversion = null;
+  var treasuryConversionState = "";
+  transient var treasuryBusy = false;
+  let oneDay = 86_400_000_000_000;
+  let maxRefill = 10_000_000_000_000;
+
+  func treasuryOwner() : Principal = Principal.fromActor(self);
+
+  func canSpend(caller : Principal) : Bool {
+    hasReadAccess(caller) and (caller == adminRecovery or treasuryOperator == ?caller)
+  };
+
+  func requireTreasuryOperator(caller : Principal) {
+    if (not canSpend(caller)) fail("treasury operator required");
+  };
+
+  func findTarget(id : Principal) : Treasury.Target {
+    for (target in treasuryTargets.vals()) {
+      if (target.id == id) return target;
+    };
+    fail("unregistered canister");
+  };
+
+  func saveTarget(updated : Treasury.Target) {
+    treasuryTargets := treasuryTargets.map(func(target) {
+      if (target.id == updated.id) updated else target
+    });
+  };
+
+  public shared ({ caller }) func configureTreasury(frontend : Principal, operator : Principal) : async () {
+    if (caller != adminRecovery) fail("recovery owner required");
+    if (frontend.isAnonymous() or frontend == treasuryOwner() or not hasReadAccess(operator)) fail("invalid canister or operator");
+    switch (treasuryFrontend) {
+      case (?old) { if (old != frontend) fail("frontend is already registered") };
+      case null {
+        treasuryFrontend := ?frontend;
+        treasuryTargets := [frontend, treasuryOwner()].map(func(id) : Treasury.Target {
+          { id; rule = null; observation = null; lastTopup = null }
+        });
+      };
+    };
+    treasuryOperator := ?operator;
+  };
+
+  public shared query ({ caller }) func treasuryOverview() : async Treasury.Overview {
+    if (not hasReadAccess(caller)) fail("board read access required");
+    let spending = canSpend(caller);
+    {
+      account = treasuryOwner();
+      canSpend = spending;
+      targets = treasuryTargets;
+      conversion = if (spending) treasuryConversion else null;
+      history = treasuryHistory;
+      conversionStatus = if (spending) treasuryConversionState else "";
+    }
+  };
+
+  public shared ({ caller }) func saveCycleRule(id : Principal, rule : Treasury.Rule) : async () {
+    requireTreasuryOperator(caller);
+    if (rule.amount == 0 or rule.amount > maxRefill or rule.threshold == 0 or rule.threshold > 100_000_000_000_000) {
+      fail("enter a positive threshold up to 100 T and refill up to 10 T");
+    };
+    let target = findTarget(id);
+    saveTarget({ target with rule = ?rule });
+  };
+
+  func sample(id : Principal) : async ?Treasury.Observation {
+    try {
+      let status = await Treasury.management.canister_status({ canister_id = id });
+      let observation = { balance = status.cycles; dailyIdleBurn = status.idle_cycles_burned_per_day; at = Time.now() };
+      saveTarget({ findTarget(id) with observation = ?observation });
+      ?observation
+    } catch (_) {
+      saveTarget({ findTarget(id) with observation = null });
+      null
+    }
+  };
+
+  public shared ({ caller }) func refreshCycleBalances() : async () {
+    if (not canSpend(caller)) fail("treasury operator required");
+    if (treasuryBusy) fail("treasury is busy");
+    for (target in treasuryTargets.vals()) { ignore await sample(target.id) };
+  };
+
+  func recordTopup(event : Treasury.Topup) {
+    saveTarget({ findTarget(event.target) with lastTopup = ?event });
+  };
+
+  func refill(id : Principal, amount : Nat) : async () {
+    let account = { owner = treasuryOwner(); subaccount = null };
+    let fee = await Treasury.cycles.icrc1_fee();
+    let balance = await Treasury.cycles.icrc1_balance_of(account);
+    if (balance < amount + fee) return;
+
+    let target = findTarget(id);
+    let rule = switch (target.rule) { case (?r) r; case null return };
+    if (not rule.enabled or rule.amount != amount) return;
+    let observed = switch (target.observation) { case (?o) o; case null return };
+    if (observed.balance > rule.threshold) return;
+    switch (target.lastTopup) {
+      case (?last) {
+        if (last.block == null or Time.now() - last.at < oneDay) return;
+      };
+      case null {};
+    };
+    let now = Time.now();
+    let pending = { target = id; amount; at = now; block = null; state = "Awaiting ledger confirmation" };
+    recordTopup(pending);
+    try {
+      switch (await Treasury.cycles.withdraw({
+        amount; to = id; from_subaccount = null; created_at_time = ?Nat64.fromNat(Int.abs(now));
+      })) {
+        case (#Ok(block)) {
+          let done = { pending with block = ?block; state = "Completed" };
+          recordTopup(done);
+          treasuryHistory := [done].concat(treasuryHistory).sliceToArray(0, Nat.min(50, treasuryHistory.size() + 1));
+        };
+        case (#Err(#InsufficientFunds(_))) {
+          recordTopup({ pending with state = "Reserve too low at withdrawal; no automatic retry" });
+        };
+        case (#Err(_)) {
+          recordTopup({ pending with state = "Ledger returned an error; reconcile before retrying" });
+        };
+      }
+    } catch (_) {
+      recordTopup({ pending with state = "Outcome unknown; automatic top-ups paused for this canister" });
+    }
+  };
+
+  func treasuryTick() : async () {
+    if (treasuryBusy) return;
+    treasuryBusy := true;
+    try {
+      for (target in treasuryTargets.vals()) {
+        switch (await sample(target.id)) {
+          case (?observed) {
+            switch (findTarget(target.id).rule) {
+              case (?rule) {
+                if (rule.enabled and observed.balance <= rule.threshold) await refill(target.id, rule.amount);
+              };
+              case null {};
+            }
+          };
+          case null {};
+        }
+      }
+    } catch (_) {};
+    treasuryBusy := false;
+  };
+
+  // Timers are installed on both initialization and upgrade. A pending write is
+  // stable, so a lost callback cannot turn into a second automatic withdrawal.
+  transient let _treasuryTimer = Timer.recurringTimer<system>(#seconds 900, treasuryTick);
+
+  public shared ({ caller }) func treasuryBalances() : async Treasury.Balances {
+    if (not hasReadAccess(caller)) fail("board read access required");
+    let account = { owner = treasuryOwner(); subaccount = null };
+    let icp = try { ?(await Treasury.icp.icrc1_balance_of(account)) } catch (_) { null };
+    let tcycles = try { ?(await Treasury.cycles.icrc1_balance_of(account)) } catch (_) { null };
+    let icpFee = try { ?(await Treasury.icp.icrc1_fee()) } catch (_) { null };
+    let withdrawalFee = try { ?(await Treasury.cycles.icrc1_fee()) } catch (_) { null };
+    { icp; tcycles; icpFee; withdrawalFee }
+  };
+
+  func resumeConversion(firstAttempt : Bool) : async () {
+    let op = switch (treasuryConversion) { case (?value) value; case null return };
+    if (op.minted != null) return;
+    let payment : Nat64 = switch (op.payment) {
+      case (?block) block;
+      case null {
+        let bytes = Blob.toArray(Principal.toBlob(treasuryOwner()));
+        let subaccount = Blob.fromArray(Array.tabulate<Nat8>(32, func(i) {
+          if (i == 0) Nat8.fromNat(bytes.size())
+          else if (i <= bytes.size()) bytes[i - 1]
+          else 0
+        }));
+        let result = await Treasury.icp.icrc1_transfer({
+          to = { owner = Principal.fromActor(Treasury.cmc); subaccount = ?subaccount };
+          from_subaccount = null;
+          amount = op.amount;
+          fee = null;
+          memo = ?"\4d\49\4e\54\00\00\00\00";
+          created_at_time = ?op.timestamp;
+        });
+        let block = switch (result) {
+          case (#Ok(index)) index;
+          case (#Err(#Duplicate({ duplicate_of }))) duplicate_of;
+          case (#Err(#InsufficientFunds(_))) {
+            if (firstAttempt) treasuryConversion := null;
+            treasuryConversionState := if (firstAttempt) "Not enough ICP to cover the amount and ledger fee." else "Payment remains unconfirmed. Check treasury ledger history before proceeding.";
+            return;
+          };
+          case (#Err(_)) {
+            treasuryConversionState := "Payment unconfirmed. Resume uses the same timestamp and amount.";
+            return;
+          };
+        };
+        let index = Nat64.fromNat(block);
+        treasuryConversion := ?{ op with payment = ?index };
+        index
+      };
+    };
+    switch (await Treasury.cmc.notify_mint_cycles({ block_index = payment; to_subaccount = null; deposit_memo = null })) {
+      case (#Ok(result)) {
+        treasuryConversion := ?{ op with payment = ?payment; minted = ?result.minted };
+        treasuryConversionState := "Cycles credited to the treasury.";
+      };
+      case (#Err(#Refunded(_))) {
+        treasuryConversion := null;
+        treasuryConversionState := "The minting canister reported a refund. Check the treasury ICP balance.";
+      };
+      case (#Err(_)) {
+        treasuryConversionState := "Mint unconfirmed. Resume checks the same ICP payment.";
+      };
+    }
+  };
+
+  public shared ({ caller }) func convertTreasuryIcp(amount : ?Nat) : async () {
+    requireTreasuryOperator(caller);
+    if (treasuryBusy) fail("treasury is busy");
+    switch (amount) {
+      case (?value) {
+        switch (treasuryConversion) {
+          case (?op) { if (op.minted == null) fail("resume the pending conversion first") };
+          case null {};
+        };
+        if (value == 0 or value > 100_000_000_000) fail("enter a positive amount up to 1,000 ICP");
+        treasuryConversion := ?{ amount = value; timestamp = Nat64.fromNat(Int.abs(Time.now())); payment = null; minted = null };
+      };
+      case null {
+        switch (treasuryConversion) {
+          case (?op) { if (op.minted != null) return };
+          case null return;
+        };
+      };
+    };
+    treasuryBusy := true;
+    treasuryConversionState := "Conversion in progress";
+    try { await resumeConversion(amount != null) } catch (_) {
+      treasuryConversionState := "Conversion outcome unconfirmed. Resume checks the same operation.";
+    };
+    treasuryBusy := false;
   };
 }
