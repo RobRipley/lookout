@@ -6,25 +6,21 @@ const tcycles = amount => formatUnits(amount, 12);
 const icp = amount => formatUnits(amount, 8);
 const timestamp = ns => new Date(Number(ns / 1_000_000n)).toLocaleString();
 
-function CanisterRule({ target, isBackend, canSpend, busy, submit }) {
-  const [rule] = target.rule;
-  const [sample] = target.observation;
-  const [last] = target.lastTopup;
-  const [threshold, setThreshold] = useState(rule ? tcycles(rule.threshold) : '');
-  const [amount, setAmount] = useState(rule ? tcycles(rule.amount) : '');
+function CanisterRule({ name, canisterId, rule, sample, last, canSpend, busy, submit }) {
+  const [threshold, setThreshold] = useState(rule ? rule.threshold : '');
+  const [amount, setAmount] = useState(rule ? rule.amount : '');
   const [enabled, setEnabled] = useState(rule?.enabled ?? false);
   const min = parseUnits(threshold, 12);
   const refill = parseUnits(amount, 12);
   const valid = min > 0n && min <= 100_000_000_000_000n && refill > 0n && refill <= 10_000_000_000_000n;
-  const changed = !rule || min !== rule.threshold || refill !== rule.amount || enabled !== rule.enabled;
-  const name = isBackend ? 'Lookout backend' : 'Lookout frontend';
+  const changed = !rule || min !== parseUnits(rule.threshold, 12) || refill !== parseUnits(rule.amount, 12) || enabled !== rule.enabled;
 
   return <section className="treasury-panel">
     <h3>{name}</h3>
-    <code>{target.id.toText()}</code>
-    <p className="treasury-value">{sample ? `${tcycles(sample.balance)} T cycles` : 'Balance unavailable'}</p>
-    {sample && <p className="muted">Idle burn {tcycles(sample.dailyIdleBurn)} T cycles/day · Checked {timestamp(sample.at)}</p>}
-    {last && <p role="status">Last top-up · {last.state}{last.block.length > 0 ? ` · block ${last.block[0]}` : ''}</p>}
+    <code>{canisterId}</code>
+    <p className="treasury-value">{sample ? `${sample.balance} T cycles` : 'Balance unavailable'}</p>
+    {sample && <p className="muted">Idle burn {sample.dailyIdleBurn} T cycles/day · Checked {sample.at}</p>}
+    {last && <p role="status">Last top-up · {last.state}{last.block !== undefined ? ` · block ${last.block}` : ''}</p>}
     {canSpend ? <form className="treasury-form" onSubmit={event => {
       event.preventDefault();
       if (valid && changed) submit({ enabled, threshold: min, amount: refill });
@@ -36,10 +32,10 @@ function CanisterRule({ target, isBackend, canSpend, busy, submit }) {
         <button type="submit" className="outline" disabled={busy || !valid || !changed}>Save rule</button>
         {rule?.enabled && <button type="button" className="outline" disabled={busy} onClick={() => {
           setEnabled(false);
-          submit({ ...rule, enabled: false });
+          submit({ enabled: false, threshold: parseUnits(rule.threshold, 12), amount: parseUnits(rule.amount, 12) });
         }}>Pause top-ups</button>}
       </div>
-    </form> : <p>{rule?.enabled ? `Auto top-up · Add ${tcycles(rule.amount)} T at or below ${tcycles(rule.threshold)} T` : 'Automatic top-ups off'}</p>}
+    </form> : <p>{rule?.enabled ? `Auto top-up · Add ${rule.amount} T at or below ${rule.threshold} T` : 'Automatic top-ups off'}</p>}
   </section>;
 }
 
@@ -132,9 +128,18 @@ export function TreasuryPage({ actor, principal }) {
       <p className="muted">Rules check every 15 minutes. Each canister can receive one automatic top-up per 24 hours.{withdrawalFee !== undefined && ` Ledger fee ${tcycles(withdrawalFee)} TCYCLES per top-up.`}</p>
       {!overview.canSpend && <p className="muted">Your account can view this page. The treasury operator can change rules and convert ICP. Your signed-in principal is <code>{principal?.toText()}</code>.</p>}
       {!overview.targets.length && <p>The treasury operator needs to register the canisters.</p>}
-      <div className="treasury-grid">{overview.targets.map(target =>
-        <CanisterRule key={target.id.toText()} target={target} isBackend={target.id.toText() === overview.account.toText()}
-          canSpend={overview.canSpend} busy={pending} submit={rule => run(() => actor.saveCycleRule(target.id, rule))} />)}</div>
+      <div className="treasury-grid">{overview.targets.map(target => {
+        const canisterId = target.id.toText();
+        const name = canisterId === overview.account.toText() ? 'Lookout backend' : 'Lookout frontend';
+        const [rule] = target.rule;
+        const [sample] = target.observation;
+        const [last] = target.lastTopup;
+        return <CanisterRule key={canisterId} name={name} canisterId={canisterId}
+          rule={rule && { threshold: tcycles(rule.threshold), amount: tcycles(rule.amount), enabled: rule.enabled }}
+          sample={sample && { balance: tcycles(sample.balance), dailyIdleBurn: tcycles(sample.dailyIdleBurn), at: timestamp(sample.at) }}
+          last={last && { state: last.state, block: last.block[0]?.toString() }}
+          canSpend={overview.canSpend} busy={pending} submit={rule => run(() => actor.saveCycleRule(target.id, rule))} />;
+      })}</div>
       {overview.history.length > 0 && <section className="treasury-panel">
         <h2>Recent top-ups</h2>
         <ul>{overview.history.map(event => <li key={`${event.target.toText()}:${event.at}`}>
