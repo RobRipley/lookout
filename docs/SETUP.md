@@ -37,6 +37,14 @@ Administrators can call `setViewer`, `setPublisher`, and `setAdmin` to manage ac
 
 Use private argument files for calls containing invitations. Do not put secret values in command history or public issues. See `backend/backend.did` for the method signatures.
 
+## Custom domain
+
+For each frontend release on a registered custom hostname, set `LOOKOUT_CUSTOM_DOMAIN` to the bare hostname and set `LOOKOUT_DISCOVERY_FRONTEND_ID` and `LOOKOUT_DISCOVERY_BACKEND_ID` to the existing canister IDs. Keep these in a private `.env.production.local` file or the deployment environment so later releases continue to publish the domain files.
+
+The build publishes the hostname in `/.well-known/ic-domains` and authorizes that origin in `/.well-known/ii-alternative-origins` on the frontend canister. Sign-in on the custom hostname derives from the existing `https://<frontend-id>.icp0.io` origin, so workspace grants carry across. Users sign in once on the new hostname to start a session there.
+
+After setting DNS and deploying the frontend, validate and register the hostname using the [ICP custom domain guide](https://docs.internetcomputer.org/guides/frontends/custom-domains/).
+
 ## Column aliases
 
 Source columns are preserved by default. If a particular source uses both `Done`/`done` or `Blocked`/`blocked`, set `VITE_STANDARD_COLUMN_ALIASES` to a comma-separated list of project IDs in a private `.env.production.local` before building. Only those projects merge case variants of those two standard states. `.env.example` documents this optional build setting.
