@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, RefreshCw } from 'lucide-react';
 import { formatUnits, parseUnits } from './treasuryUnits.mjs';
 
@@ -46,7 +46,8 @@ export function TreasuryPage({ actor, principal }) {
   const [error, setError] = useState('');
   const [amount, setAmount] = useState('');
   const [confirming, setConfirming] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState('');
+  const accountAddress = useRef(null);
   const load = useCallback(async () => {
     const next = await actor.treasuryOverview();
     setOverview(next);
@@ -93,15 +94,27 @@ export function TreasuryPage({ actor, principal }) {
           <div><div className="muted">TCYCLES</div><p className="treasury-value">{cyclesBalance === undefined ? 'Unavailable' : tcycles(cyclesBalance)}</p></div>
         </div>
         <div className="treasury-actions">
-          <code>{overview.account.toText()}</code>
-          <button className="outline" onClick={async () => {
+          <code ref={accountAddress}>{overview.account.toText()}</code>
+          <button type="button" className="outline" disabled={copyStatus === 'pending'} onClick={async () => {
+            setCopyStatus('pending');
             try {
               await navigator.clipboard.writeText(overview.account.toText());
-              setCopied(true);
+              setCopyStatus('copied');
             } catch {
-              setCopied(false);
+              const selection = window.getSelection();
+              if (selection && accountAddress.current) {
+                const range = document.createRange();
+                range.selectNodeContents(accountAddress.current);
+                selection.removeAllRanges();
+                selection.addRange(range);
+              }
+              setCopyStatus('failed');
             }
-          }}><Copy size={15} /> {copied ? 'Copied' : 'Copy account'}</button>
+          }}><Copy size={15} /> {copyStatus === 'pending' ? 'Copying…' : 'Copy account'}</button>
+        </div>
+        <div className={copyStatus ? 'treasury-copy-status' : undefined} role="status">
+          {copyStatus === 'copied' && 'Account address copied.'}
+          {copyStatus === 'failed' && 'Could not copy automatically. Copy the address above manually.'}
         </div>
         <p className="muted">Send ICP or TCYCLES to this principal’s default account.</p>
         {overview.canSpend && <div className="treasury-conversion">
