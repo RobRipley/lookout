@@ -986,6 +986,7 @@ persistent actor class Backend(recoveryAdmin : Principal, inviteSecret : Text) =
   };
 
   var treasuryOperator : ?Principal = null;
+  var additionalTreasuryOperators : [Principal] = [];
   var treasuryFrontend : ?Principal = null;
   var treasuryTargets : [Treasury.Target] = [];
   var treasuryHistory : [Treasury.Topup] = [];
@@ -998,7 +999,10 @@ persistent actor class Backend(recoveryAdmin : Principal, inviteSecret : Text) =
   func treasuryOwner() : Principal = Principal.fromActor(self);
 
   func canSpend(caller : Principal) : Bool {
-    hasReadAccess(caller) and (caller == adminRecovery or treasuryOperator == ?caller)
+    hasReadAccess(caller) and (
+      caller == adminRecovery or treasuryOperator == ?caller or
+      hasPrincipal(additionalTreasuryOperators, caller)
+    )
   };
 
   func requireTreasuryOperator(caller : Principal) {
@@ -1031,6 +1035,26 @@ persistent actor class Backend(recoveryAdmin : Principal, inviteSecret : Text) =
       };
     };
     treasuryOperator := ?operator;
+  };
+
+  public shared ({ caller }) func setTreasuryOperator(operator : Principal, enabled : Bool) : async () {
+    if (caller != adminRecovery) fail("recovery owner required");
+    if (operator.isAnonymous() or operator == adminRecovery) fail("invalid treasury operator");
+    if (enabled) {
+      if (not hasReadAccess(operator)) fail("board read access required");
+      if (treasuryOperator != ?operator and not hasPrincipal(additionalTreasuryOperators, operator)) {
+        if (additionalTreasuryOperators.size() >= maxViewers) fail("treasury operator limit reached");
+        additionalTreasuryOperators := additionalTreasuryOperators.concat([operator]);
+      };
+    } else {
+      if (treasuryOperator == ?operator) treasuryOperator := null;
+      additionalTreasuryOperators := additionalTreasuryOperators.filter(func(existing) { existing != operator });
+    };
+  };
+
+  public shared query ({ caller }) func treasuryOperatorStatus(operator : Principal) : async Bool {
+    if (caller != adminRecovery) fail("recovery owner required");
+    canSpend(operator)
   };
 
   public shared query ({ caller }) func treasuryOverview() : async Treasury.Overview {

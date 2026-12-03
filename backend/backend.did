@@ -228,8 +228,10 @@ type Backend =
    setInvite: (secret: text) -> ();
    setProductManager: (id: text, manager: principal, enabled: bool) -> ();
    setPublisher: (projectId: text, publisher: principal, enabled: bool) -> ();
+   setTreasuryOperator: (operator: principal, enabled: bool) -> ();
    setViewer: (viewer: principal, enabled: bool) -> ();
    treasuryBalances: () -> (Balances);
+   treasuryOperatorStatus: (operator: principal) -> (bool) query;
    treasuryOverview: () -> (Overview) query;
    upsertProduct: (id: text, input: ProductInput, expectedRevision: nat) ->
     (nat);
