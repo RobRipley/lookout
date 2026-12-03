@@ -110,3 +110,22 @@
 @media(min-width:651px){.toolbar .search{flex:1 1 120px;min-width:120px;max-width:330px}.full-board-view .toolbar .search{flex-basis:120px;max-width:min(330px,26vw)}}
 [data-theme="dark"] .priority-filter-button{background:#1a2433;border-color:#46537c;color:#c5cbff}[data-theme="dark"] .priority-filter-button[aria-pressed="true"],[data-theme="dark"] .priority-card-badge-active{background:#5d6bd0;border-color:#8390d4;color:#fff}
 [data-theme="dark"] .priority-filter-chip{background:#26315a;border-color:#5d6bd0;color:#d5d9ff}[data-theme="dark"] .priority-filter-chip button{background:#1a2433;color:#d4deec}[data-theme="dark"] .priority-filter-empty{color:#9ba9bd}
+
+.treasury-nav { flex-shrink: 0; margin: 8px 0; }
+.treasury-page { overflow: auto; min-height: 0; max-width: 1040px; padding: 0 4px 28px; }
+.treasury-page h2 { font-size: 18px; margin: 20px 0 8px; }
+.treasury-page h3 { margin: 0 0 6px; font-size: 16px; }
+.treasury-page p { line-height: 1.5; }
+.treasury-panel { border: 1px solid #dfe5ee; border-radius: 8px; padding: 16px; min-width: 0; margin: 0 0 12px; }
+.treasury-panel h2 { margin: 0 0 12px; }
+.treasury-panel code { overflow-wrap: anywhere; font-size: 12px; }
+.treasury-value { font-size: 21px; font-weight: 650; margin: 6px 0 12px; overflow-wrap: anywhere; }
+.treasury-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.treasury-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.treasury-form { display: grid; gap: 12px; margin-top: 14px; }
+.treasury-form label { display: grid; gap: 5px; font-size: 13px; max-width: 340px; }
+.treasury-form input:not([type=checkbox]) { width: 100%; padding: 8px; border: 1px solid #ccd5e2; border-radius: 5px; }
+.treasury-form .treasury-check { display: flex; align-items: center; }
+.treasury-panel li { margin: 6px 0; }
+[data-theme="dark"] .treasury-panel, [data-theme="dark"] .treasury-form input { border-color: #344257; }
+[data-theme="dark"] .treasury-form input { background: #17212f; color: inherit; }

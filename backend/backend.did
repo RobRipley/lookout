@@ -1,3 +1,18 @@
+type Topup =
+ record {
+   amount: nat;
+   at: int;
+   block: opt nat;
+   state: text;
+   target: principal;
+ };
+type Target =
+ record {
+   id: principal;
+   lastTopup: opt Topup;
+   observation: opt Observation;
+   rule: opt Rule;
+ };
 type SnapshotInput =
  record {
    cards: vec Card;
@@ -20,6 +35,12 @@ type Session =
    canRead: bool;
    isAdmin: bool;
    "principal": principal;
+ };
+type Rule =
+ record {
+   amount: nat;
+   enabled: bool;
+   threshold: nat;
  };
 type ProjectInfoInput = record {repository: text;};
 type ProjectInfo =
@@ -98,6 +119,21 @@ type PlainSummary =
    publishedAt: int;
    publishedBy: principal;
  };
+type Overview =
+ record {
+   account: principal;
+   canSpend: bool;
+   conversion: opt Conversion;
+   conversionStatus: text;
+   history: vec Topup;
+   targets: vec Target;
+ };
+type Observation =
+ record {
+   at: int;
+   balance: nat;
+   dailyIdleBurn: nat;
+ };
 type Link =
  record {
    title: text;
@@ -108,6 +144,13 @@ type Definition =
    cardId: opt text;
    definition: text;
    term: text;
+ };
+type Conversion =
+ record {
+   amount: nat;
+   minted: opt nat;
+   payment: opt nat64;
+   timestamp: nat64;
  };
 type CompletionEntry =
  record {
@@ -137,11 +180,20 @@ type Card =
    state: text;
    title: text;
  };
+type Balances =
+ record {
+   icp: opt nat;
+   icpFee: opt nat;
+   tcycles: opt nat;
+   withdrawalFee: opt nat;
+ };
 type Backend =
  service {
    archiveCard: (projectId: text, cardId: text, sourceRevision: text) -> ();
    canManageProduct: (id: text) -> (bool) query;
    canManageProject: (projectId: text) -> (bool) query;
+   configureTreasury: (frontend: principal, operator: principal) -> ();
+   convertTreasuryIcp: (amount: opt nat) -> ();
    cycleBalance: () -> (nat) query;
    listArchiveHistory: (projectId: text, offset: nat, limit: nat) ->
     (vec CardArchive) query;
@@ -167,14 +219,18 @@ type Backend =
     expectedRevision: nat) -> (nat);
    publishProjectInfo: (projectId: text, input: ProjectInfoInput) -> ();
    redeemInvite: (secret: text) -> ();
+   refreshCycleBalances: () -> ();
    restoreCard: (projectId: text, cardId: text, completedAt: int,
     sourceRevision: text) -> (Card);
+   saveCycleRule: (id: principal, rule: Rule) -> ();
    session: () -> (Session) query;
    setAdmin: (admin: principal, enabled: bool) -> ();
    setInvite: (secret: text) -> ();
    setProductManager: (id: text, manager: principal, enabled: bool) -> ();
    setPublisher: (projectId: text, publisher: principal, enabled: bool) -> ();
    setViewer: (viewer: principal, enabled: bool) -> ();
+   treasuryBalances: () -> (Balances);
+   treasuryOverview: () -> (Overview) query;
    upsertProduct: (id: text, input: ProductInput, expectedRevision: nat) ->
     (nat);
  };

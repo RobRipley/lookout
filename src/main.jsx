@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Square, Folder, LockKeyhole, RefreshCw, Search, X, Clock3, LogOut, ExternalLink, ArrowRight, AlertTriangle, Download, Check, Eye, Moon, Sun, Maximize2, Minimize2, GitBranch } from 'lucide-react';
+import { Square, Folder, LockKeyhole, RefreshCw, Search, X, Clock3, LogOut, ExternalLink, ArrowRight, AlertTriangle, Download, Check, Eye, Moon, Sun, Maximize2, Minimize2, GitBranch, BatteryCharging } from 'lucide-react';
 import { auth, connect, captureInvitation } from './api';
 import './style.css';
 import { definitionsFor } from './readability';
@@ -13,6 +13,8 @@ import { PriorityCardBadge } from './PriorityCardBadge';
 import { ProductOverview, CreateProduct } from './ProductOverview';
 import { productProjects, otherProductBoards } from './products';
 import { boardColumns, cardInColumn } from './boardColumns';
+
+const TreasuryPage = lazy(() => import('./TreasuryPage').then(module => ({ default: module.TreasuryPage })));
 
 captureInvitation();
 const time = (ns) => Number(ns / 1000000n);
@@ -195,6 +197,7 @@ function App() {
 
   async function signIn() { setBusy(true); setError(''); try { await auth.signIn({ maxTimeToLive: 30n * 24n * 60n * 60n * 1_000_000_000n, maxTimeToIdle: 30n * 24n * 60n * 60n * 1_000_000_000n }); await initialize(); } catch { setError('Sign-in was not completed. You can try again.'); } finally { setBusy(false); } }
   async function signOut() { generation.current++; api.current = null; setProducts([]); setManagedProducts([]); setBoards([]); setProjectInfo([]); setPresentations([]); setPlainSummaries([]); setPriorities([]); setArchives([]); setManagedProjects([]); setTerm(null); setCard(null); setPriorityFilter(null); setSession(null); setBalance(null); setPhase('signedout'); sessionStorage.removeItem('lookout-invite'); try { await auth.signOut(); } catch { setError('Local view cleared. Sign-out could not be confirmed; close this tab if you are on a shared device.'); } }
+  function openTreasury() { setView('treasury'); setFullBoard(false); setCard(null); setTerm(null); }
   function selectProduct(id) { setSelectedProduct(id); setView('product'); setFullBoard(false); setCard(null); setPriorityFilter(null); }
   function select(id) { setView('board'); setTerm(null); setPriorityFilter(null); setSelected(id); setQuery(''); setBlockedOnly(false); setShowArchives(false); setCard(null); }
   async function archiveTask(task) {
@@ -269,13 +272,14 @@ function App() {
         <nav aria-label="Products">{products.map(p => <section key={p.id} className="repository-group"><button className={`project product-nav-overview ${view === 'product' && p.id === selectedProduct ? 'active' : ''}`} aria-current={view === 'product' && p.id === selectedProduct ? 'page' : undefined} onClick={() => selectProduct(p.id)}><Square size={16}/><span>{p.data.title}</span></button><div className="repository-projects">{productProjects(p,boards).map(entry => <button key={entry.projectId} className={`project ${view === 'board' && selected === entry.projectId ? 'active' : ''}`} onClick={() => select(entry.projectId)}><span className="nav-project-rank">{entry.rank ?? '—'}</span><span>{entry.board.data.title}</span></button>)}</div></section>)}</nav>
         {repositoryGroups.length > 0 && <><div className="nav-label">Other projects</div><nav aria-label="Other projects">{repositoryGroups.map(group => <section key={group.key} className="repository-group"><h2 className="repository-heading"><GitBranch size={14}/><span>{group.label}</span></h2>{group.boards.map(b => <button key={b.data.projectId} className={`project ${view === 'board' && selected === b.data.projectId ? 'active' : ''}`} onClick={() => select(b.data.projectId)}><Folder size={17}/><span>{b.data.title}</span></button>)}</section>)}</nav></>}
       </div>
+      <button className={`project treasury-nav ${view === 'treasury' ? 'active' : ''}`} aria-current={view === 'treasury' ? 'page' : undefined} onClick={openTreasury}><BatteryCharging size={18}/><span>Cycle manager</span></button>
       <div className="sidebar-bottom"><div className="sidebar-theme">{themeButton}</div><div><LockKeyhole size={16}/>Private workspace</div>{balance !== null && <span className="cycles">Backend reserve · {(Number(balance)/1e12).toFixed(2)}T cycles</span>}<div className="side-actions"><button onClick={exportBoards} title="Download board snapshots"><Download size={15}/>Export</button><button onClick={signOut}><LogOut size={15}/>Sign out</button></div></div>
     </aside>
     <main className="workspace" inert={Boolean(card || term)}><div className="mobile-brand"><Square size={23}/>Lookout{themeButton}<button aria-label="Sign out" onClick={signOut}><LogOut size={18}/></button></div>
-      {(boards.length > 0 || products.length > 0) && <label className="mobile-project">View<select value={view === 'product' && product ? `product:${product.id}` : `board:${selected || ''}`} onChange={e => { const value=e.target.value; value.startsWith('product:') ? selectProduct(value.slice(8)) : select(value.slice(6)); }}><optgroup label="Product overviews">{products.map(p => <option key={p.id} value={`product:${p.id}`}>{p.data.title} overview</option>)}</optgroup>{products.map(p => <optgroup key={p.id} label={p.data.title}>{productProjects(p,boards).map(entry => <option key={entry.projectId} value={`board:${entry.projectId}`}>{entry.rank ? `${entry.rank}. ` : ''}{entry.board.data.title}</option>)}</optgroup>)}{repositoryGroups.map(group => <optgroup key={group.key} label={`Other · ${group.label}`}>{group.boards.map(b => <option key={b.data.projectId} value={`board:${b.data.projectId}`}>{b.data.title}</option>)}</optgroup>)}</select></label>}
-      {session?.isAdmin && <CreateProduct actor={api.current} refresh={refresh}/>}
+      {<label className="mobile-project">View<select value={view === 'treasury' ? 'treasury' : view === 'product' && product ? `product:${product.id}` : `board:${selected || ''}`} onChange={e => { const value=e.target.value; if (value === 'treasury') openTreasury(); else if (value.startsWith('product:')) selectProduct(value.slice(8)); else select(value.slice(6)); }}><option value="treasury">Cycle manager</option>{!boards.length && !products.length && <option value="board:">Workspace</option>}<optgroup label="Product overviews">{products.map(p => <option key={p.id} value={`product:${p.id}`}>{p.data.title} overview</option>)}</optgroup>{products.map(p => <optgroup key={p.id} label={p.data.title}>{productProjects(p,boards).map(entry => <option key={entry.projectId} value={`board:${entry.projectId}`}>{entry.rank ? `${entry.rank}. ` : ''}{entry.board.data.title}</option>)}</optgroup>)}{repositoryGroups.map(group => <optgroup key={group.key} label={`Other · ${group.label}`}>{group.boards.map(b => <option key={b.data.projectId} value={`board:${b.data.projectId}`}>{b.data.title}</option>)}</optgroup>)}</select></label>}
+      {session?.isAdmin && view !== 'treasury' && <CreateProduct actor={api.current} refresh={refresh}/>}
       {error && <div role="alert" className="error refresh-error">{error}<button onClick={refresh}>Try again</button></div>}
-      {view === 'product' && product ? <ProductOverview key={product.id} product={product} boards={boards} canManage={session?.isAdmin || managedProducts.includes(product.id)} isAdmin={session?.isAdmin} actor={api.current} refresh={refresh} onSelect={select} now={now}/> : board ? <>
+      {view === 'treasury' ? <Suspense fallback={<p role="status">Loading Cycle manager…</p>}><TreasuryPage actor={api.current} principal={session?.principal}/></Suspense> : view === 'product' && product ? <ProductOverview key={product.id} product={product} boards={boards} canManage={session?.isAdmin || managedProducts.includes(product.id)} isAdmin={session?.isAdmin} actor={api.current} refresh={refresh} onSelect={select} now={now}/> : board ? <>
         <header className="board-header"><div><h1>{board.data.title}</h1><div className="lead"><Avatar name={board.data.lead}/><span>Lead: {board.data.lead}</span><span className="view-label"><Eye size={14}/>Read-only</span></div></div><div className="refresh-area"><span className={stale(board.publishedAt) ? 'stale' : 'muted'} title={`Snapshot published ${date(board.publishedAt)}`}>Published {age(board.publishedAt, now)}</span><button className="outline" onClick={refresh} disabled={busy}><RefreshCw size={17} className={busy ? 'spinning' : ''}/>{busy ? 'Refreshing' : 'Refresh'}</button></div></header>
 
         <div className="status-priorities-grid">

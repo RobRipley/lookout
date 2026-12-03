@@ -19,7 +19,22 @@ export const idlFactory = () => {
   const ProductInput = IDL.Record({ title: IDL.Text, cto: IDL.Text, summary: IDL.Text, projectIds: IDL.Vec(IDL.Text) });
   const ProductPriorityItem = IDL.Record({ projectId: IDL.Text, status: IDL.Text, blockedReason: IDL.Text, nextAction: IDL.Text });
   const Product = IDL.Record({ id: IDL.Text, data: ProductInput, items: IDL.Vec(ProductPriorityItem), revision: IDL.Nat, updatedAt: IDL.Int, updatedBy: IDL.Principal });
+  const CycleRule = IDL.Record({ enabled: IDL.Bool, threshold: IDL.Nat, amount: IDL.Nat });
+  const Observation = IDL.Record({ balance: IDL.Nat, dailyIdleBurn: IDL.Nat, at: IDL.Int });
+  const Topup = IDL.Record({ target: IDL.Principal, amount: IDL.Nat, at: IDL.Int, block: IDL.Opt(IDL.Nat), state: IDL.Text });
+  const CycleTarget = IDL.Record({ id: IDL.Principal, rule: IDL.Opt(CycleRule), observation: IDL.Opt(Observation), lastTopup: IDL.Opt(Topup) });
+  const Conversion = IDL.Record({ amount: IDL.Nat, timestamp: IDL.Nat64, payment: IDL.Opt(IDL.Nat64), minted: IDL.Opt(IDL.Nat) });
+  const TreasuryOverview = IDL.Record({
+    account: IDL.Principal, canSpend: IDL.Bool, targets: IDL.Vec(CycleTarget),
+    conversion: IDL.Opt(Conversion), history: IDL.Vec(Topup), conversionStatus: IDL.Text,
+  });
+  const TreasuryBalances = IDL.Record({ icp: IDL.Opt(IDL.Nat), tcycles: IDL.Opt(IDL.Nat), icpFee: IDL.Opt(IDL.Nat), withdrawalFee: IDL.Opt(IDL.Nat) });
   return IDL.Service({
+    treasuryOverview: IDL.Func([], [TreasuryOverview], ['query']),
+    treasuryBalances: IDL.Func([], [TreasuryBalances], []),
+    refreshCycleBalances: IDL.Func([], [], []),
+    saveCycleRule: IDL.Func([IDL.Principal, CycleRule], [], []),
+    convertTreasuryIcp: IDL.Func([IDL.Opt(IDL.Nat)], [], []),
     listProducts: IDL.Func([], [IDL.Vec(Product)], ['query']),
     canManageProduct: IDL.Func([IDL.Text], [IDL.Bool], ['query']),
     upsertProduct: IDL.Func([IDL.Text, ProductInput, IDL.Nat], [IDL.Nat], []),
