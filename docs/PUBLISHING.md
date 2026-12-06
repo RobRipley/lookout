@@ -59,3 +59,11 @@ An optional `completionPath` points to `{ "entries": [{ "cardId": "EX-2", "compl
 Publish after any meaningful task movement: state, owner, blocker, next action, completion, or priority change. Update the authoritative board and summary first, then publish the sanitized projection. Preserve the distinction between code written, tests passing, deployment, and real-world execution. A completed card is a claim about its stated scope.
 
 The CLI does not install a timer or discover agents automatically. Put publication into the lead's existing workflow and instructions. Keep production manifests and private source files under ignored paths; never add them to this public repository.
+
+## Referencing a task
+
+Click the ID on a card to copy its permanent Lookout reference. Paste it into the search field on a board or product overview to open the card. Search also accepts the exact source card ID. If multiple boards use the same source ID, choose the matching board.
+
+Lookout assigns the product, project, subproject and sequence segments automatically when it first records a task. The prefix records its original assignment. Unassigned projects use `SOLO`, and tasks with no linked subproject use `GEN`. Keep the original source card ID stable in the source board and sidecars throughout the task's life, including after archiving. A different source ID or a copy published to a different project board represents a separate source record. For new snapshots with a priority file, the publisher sends both together so the assigned ID includes the known subproject.
+
+To move a task between existing boards while keeping its Lookout ID, first publish its removal from the old board. Before its first publication on the destination board, a workspace admin calls `transferTaskId(oldProject, oldSourceId, newProject, newSourceId, lookoutId)`. Then publish the destination snapshot and look up the original Lookout ID to confirm the move. The canister checks the expected ID and rejects a move if the old card is still present, has an active archive record, or the destination source ID already has an assignment.

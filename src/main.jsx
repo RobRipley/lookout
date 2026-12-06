@@ -1,6 +1,6 @@
-import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Square, Folder, LockKeyhole, RefreshCw, Search, X, Clock3, LogOut, ExternalLink, ArrowRight, AlertTriangle, Download, Check, Eye, Moon, Sun, Maximize2, Minimize2, GitBranch, BatteryCharging } from 'lucide-react';
+import { Square, Folder, LockKeyhole, RefreshCw, X, Clock3, LogOut, ExternalLink, ArrowRight, AlertTriangle, Download, Check, Eye, Moon, Sun, Maximize2, Minimize2, GitBranch, BatteryCharging } from 'lucide-react';
 import { auth, connect, captureInvitation } from './api';
 import './style.css';
 import { definitionsFor } from './readability';
@@ -12,6 +12,8 @@ import { groupBoardsByRepository } from './repositories';
 import { PriorityCardBadge } from './PriorityCardBadge';
 import { ProductOverview, CreateProduct } from './ProductOverview';
 import { productProjects, otherProductBoards } from './products';
+import { TaskIdentity, TaskSearch } from './TaskIdentity';
+import { indexWorkspaceCards, readTaskIds } from './taskLookup';
 import { boardColumns, cardInColumn } from './boardColumns';
 
 const TreasuryPage = lazy(() => import('./TreasuryPage').then(module => ({ default: module.TreasuryPage })));
@@ -69,6 +71,8 @@ function App() {
   }, [statusMode]);
   const [priorities, setPriorities] = useState([]);
   const [archives, setArchives] = useState([]);
+  const [taskIds, setTaskIds] = useState(() => new Map());
+  const taskIndex = useMemo(() => indexWorkspaceCards(boards, archives, taskIds), [boards, archives, taskIds]);
   const [managedProjects, setManagedProjects] = useState([]);
   const [showArchives, setShowArchives] = useState(false);
   const [term, setTerm] = useState(null);
@@ -104,22 +108,23 @@ function App() {
       const nextSession = await api.current.session();
       if (epoch !== generation.current) return;
       if (!nextSession.canRead || !auth.isAuthenticated()) {
-        setProducts([]); setManagedProducts([]); setBoards([]); setProjectInfo([]); setPresentations([]); setPlainSummaries([]); setPriorities([]); setArchives([]); setManagedProjects([]); setTerm(null); setCard(null); setSession(nextSession); setPriorityFilter(null); setPhase(auth.isAuthenticated() ? 'pending' : 'signedout'); return;
+        setProducts([]); setManagedProducts([]); setBoards([]); setProjectInfo([]); setPresentations([]); setPlainSummaries([]); setPriorities([]); setArchives([]); setTaskIds(new Map()); setQuery(''); setManagedProjects([]); setTerm(null); setCard(null); setSession(nextSession); setPriorityFilter(null); setPhase(auth.isAuthenticated() ? 'pending' : 'signedout'); return;
       }
       const actor = api.current;
       const [next, nextPresentations, nextPriorities, nextPlainSummaries, nextProjectInfo, nextProducts] = await Promise.all([actor.listBoards(), actor.listPresentations(), actor.listPriorities(), actor.listPlainSummaries(), actor.listProjectInfo(), actor.listProducts()]);
-      const [archivePages, nextManaged, nextManagedProducts] = await Promise.all([
+      const [archivePages, nextManaged, nextManagedProducts, idMaps] = await Promise.all([
         Promise.all(next.map(b => readAllArchives(actor, b.data.projectId, () => epoch !== generation.current))),
         Promise.all(next.map(async b => [b.data.projectId, await actor.canManageProject(b.data.projectId)])),
         Promise.all(nextProducts.map(async p => [p.id, await actor.canManageProduct(p.id)])),
+        Promise.all(next.map(async b => [b.data.projectId, await readTaskIds(actor, b.data.projectId, () => epoch !== generation.current)])),
       ]);
       const nextArchives = archivePages.flat();
       if (epoch !== generation.current) return;
-      setProducts(nextProducts); setManagedProducts(nextManagedProducts.filter(([, allowed]) => allowed).map(([id]) => id)); setSelectedProduct(current => nextProducts.some(p => p.id === current) ? current : nextProducts[0]?.id || null); setBoards(next); setProjectInfo(nextProjectInfo); setPresentations(nextPresentations); setPlainSummaries(nextPlainSummaries); setPriorities(nextPriorities); setArchives(nextArchives); setManagedProjects(nextManaged.filter(([, allowed]) => allowed).map(([id]) => id)); setSession(nextSession); setNow(Date.now()); setError('');
+      setProducts(nextProducts); setManagedProducts(nextManagedProducts.filter(([, allowed]) => allowed).map(([id]) => id)); setSelectedProduct(current => nextProducts.some(p => p.id === current) ? current : nextProducts[0]?.id || null); setBoards(next); setProjectInfo(nextProjectInfo); setPresentations(nextPresentations); setPlainSummaries(nextPlainSummaries); setPriorities(nextPriorities); setArchives(nextArchives); setTaskIds(new Map(idMaps)); setManagedProjects(nextManaged.filter(([, allowed]) => allowed).map(([id]) => id)); setSession(nextSession); setNow(Date.now()); setError('');
       setSelected(current => next.some(b => b.data.projectId === current) ? current : next[0]?.data.projectId || null);
     } catch {
       if (epoch === generation.current) {
-        setProducts([]); setManagedProducts([]); setBoards([]); setProjectInfo([]); setPresentations([]); setPlainSummaries([]); setPriorities([]); setArchives([]); setManagedProjects([]); setTerm(null); setCard(null); setPriorityFilter(null); setSession(null); setError('Could not refresh your boards. Check your connection or sign in again.');
+        setProducts([]); setManagedProducts([]); setBoards([]); setProjectInfo([]); setPresentations([]); setPlainSummaries([]); setPriorities([]); setArchives([]); setTaskIds(new Map()); setQuery(''); setManagedProjects([]); setTerm(null); setCard(null); setPriorityFilter(null); setSession(null); setError('Could not refresh your boards. Check your connection or sign in again.');
       }
     } finally {
       if (inFlight.current === epoch) inFlight.current = null;
@@ -160,7 +165,7 @@ function App() {
     };
     window.addEventListener('hashchange', invitationChanged);
     const unsubscribe = auth.subscribe(() => {
-      if (!auth.isAuthenticated()) { generation.current++; api.current = null; setProducts([]); setManagedProducts([]); setBoards([]); setProjectInfo([]); setPresentations([]); setPlainSummaries([]); setPriorities([]); setArchives([]); setManagedProjects([]); setTerm(null); setCard(null); setPriorityFilter(null); setSession(null); setPhase('signedout'); }
+      if (!auth.isAuthenticated()) { generation.current++; api.current = null; setProducts([]); setManagedProducts([]); setBoards([]); setProjectInfo([]); setPresentations([]); setPlainSummaries([]); setPriorities([]); setArchives([]); setTaskIds(new Map()); setQuery(''); setManagedProjects([]); setTerm(null); setCard(null); setPriorityFilter(null); setSession(null); setPhase('signedout'); }
     });
     return () => { unsubscribe(); window.removeEventListener('hashchange', invitationChanged); };
   }, [initialize]);
@@ -183,7 +188,7 @@ function App() {
       }
     };
     window.addEventListener('keydown', handler);
-    return () => { window.removeEventListener('keydown', handler); opener.current?.focus(); };
+    return () => { window.removeEventListener('keydown', handler); if (opener.current?.isConnected) opener.current.focus(); else document.querySelector('.task-search input')?.focus(); };
   }, [card]);
   useEffect(() => {
     if (!fullBoard) return;
@@ -196,10 +201,18 @@ function App() {
   }, [cardSize]);
 
   async function signIn() { setBusy(true); setError(''); try { await auth.signIn({ maxTimeToLive: 30n * 24n * 60n * 60n * 1_000_000_000n, maxTimeToIdle: 30n * 24n * 60n * 60n * 1_000_000_000n }); await initialize(); } catch { setError('Sign-in was not completed. You can try again.'); } finally { setBusy(false); } }
-  async function signOut() { generation.current++; api.current = null; setProducts([]); setManagedProducts([]); setBoards([]); setProjectInfo([]); setPresentations([]); setPlainSummaries([]); setPriorities([]); setArchives([]); setManagedProjects([]); setTerm(null); setCard(null); setPriorityFilter(null); setSession(null); setBalance(null); setPhase('signedout'); sessionStorage.removeItem('lookout-invite'); try { await auth.signOut(); } catch { setError('Local view cleared. Sign-out could not be confirmed; close this tab if you are on a shared device.'); } }
-  function openTreasury() { setView('treasury'); setFullBoard(false); setCard(null); setTerm(null); }
-  function selectProduct(id) { setSelectedProduct(id); setView('product'); setFullBoard(false); setCard(null); setPriorityFilter(null); }
+  async function signOut() { generation.current++; api.current = null; setProducts([]); setManagedProducts([]); setBoards([]); setProjectInfo([]); setPresentations([]); setPlainSummaries([]); setPriorities([]); setArchives([]); setTaskIds(new Map()); setQuery(''); setManagedProjects([]); setTerm(null); setCard(null); setPriorityFilter(null); setSession(null); setBalance(null); setPhase('signedout'); sessionStorage.removeItem('lookout-invite'); try { await auth.signOut(); } catch { setError('Local view cleared. Sign-out could not be confirmed; close this tab if you are on a shared device.'); } }
+  function openTreasury() { setQuery(''); setView('treasury'); setFullBoard(false); setCard(null); setTerm(null); }
+  function selectProduct(id) { setQuery(''); setSelectedProduct(id); setView('product'); setFullBoard(false); setCard(null); setPriorityFilter(null); }
   function select(id) { setView('board'); setTerm(null); setPriorityFilter(null); setSelected(id); setQuery(''); setBlockedOnly(false); setShowArchives(false); setCard(null); }
+  function openSearchResult(match, trigger) {
+    opener.current = trigger;
+    select(match.projectId);
+    const owner = products.find(p => p.data.projectIds.includes(match.projectId));
+    setSelectedProduct(owner?.id || null);
+    setShowArchives(match.archived);
+    setCard(match.card);
+  }
   async function archiveTask(task) {
     if (!board || !managedProjects.includes(board.data.projectId) || !isCompleted(task.state)) return;
     setBusy(true); setError('');
@@ -234,11 +247,12 @@ function App() {
   });
   const glossary = presentationCurrent ? presentation.data.glossary : [];
   const cardDefinitions = definitionsFor(glossary, card?.id);
+  const boardTaskIds = taskIds.get(selected);
   const projectArchives = archives.filter(entry => entry.projectId === selected);
   const archivedIds = new Set(projectArchives.map(entry => entry.cardId));
   const activeCount = board?.data.cards.filter(task => !archivedIds.has(task.id)).length || 0;
-  const filtered = board?.data.cards.filter(c => showArchives ? false : !archivedIds.has(c.id)).filter(c => (!blockedOnly || c.blocked || c.state.toLowerCase() === 'blocked') && cardMatchesPriorityFilter(filterItem, c.id) && `${c.id} ${c.title} ${c.owner} ${c.description}`.toLowerCase().includes(query.toLowerCase())) || [];
-  const archivedFiltered = projectArchives.filter(entry => cardMatchesPriorityFilter(filterItem, entry.cardId) && `${entry.cardId} ${entry.card.title} ${entry.card.owner} ${entry.card.description}`.toLowerCase().includes(query.toLowerCase()));
+  const filtered = board?.data.cards.filter(c => showArchives ? false : !archivedIds.has(c.id)).filter(c => (!blockedOnly || c.blocked || c.state.toLowerCase() === 'blocked') && cardMatchesPriorityFilter(filterItem, c.id) && `${boardTaskIds?.get(c.id) || ''} ${c.id} ${c.title} ${c.owner} ${c.description}`.toLowerCase().includes(query.toLowerCase())) || [];
+  const archivedFiltered = projectArchives.filter(entry => cardMatchesPriorityFilter(filterItem, entry.cardId) && `${boardTaskIds?.get(entry.cardId) || ''} ${entry.cardId} ${entry.card.title} ${entry.card.owner} ${entry.card.description}`.toLowerCase().includes(query.toLowerCase()));
   const filterLinkedCount = filterItem ? (showArchives ? projectArchives.map(entry => entry.cardId) : (board?.data.cards || []).filter(c => !archivedIds.has(c.id)).map(c => c.id)).filter(id => cardMatchesPriorityFilter(filterItem, id)).length : 0;
   const filterEmptyMessage = filterItem && (showArchives ? archivedFiltered : filtered).length === 0
     ? `No ${showArchives ? 'archived' : 'active'} cards ${filterLinkedCount ? `linked to “${filterItem.title}” match the current search or blocked filter.` : `are linked to “${filterItem.title}”.`}`
@@ -277,6 +291,7 @@ function App() {
     </aside>
     <main className="workspace" inert={Boolean(card || term)}><div className="mobile-brand"><Square size={23}/>Lookout{themeButton}<button aria-label="Sign out" onClick={signOut}><LogOut size={18}/></button></div>
       {<label className="mobile-project">View<select value={view === 'treasury' ? 'treasury' : view === 'product' && product ? `product:${product.id}` : `board:${selected || ''}`} onChange={e => { const value=e.target.value; if (value === 'treasury') openTreasury(); else if (value.startsWith('product:')) selectProduct(value.slice(8)); else select(value.slice(6)); }}><option value="treasury">Cycle manager</option>{!boards.length && !products.length && <option value="board:">Workspace</option>}<optgroup label="Product overviews">{products.map(p => <option key={p.id} value={`product:${p.id}`}>{p.data.title} overview</option>)}</optgroup>{products.map(p => <optgroup key={p.id} label={p.data.title}>{productProjects(p,boards).map(entry => <option key={entry.projectId} value={`board:${entry.projectId}`}>{entry.rank ? `${entry.rank}. ` : ''}{entry.board.data.title}</option>)}</optgroup>)}{repositoryGroups.map(group => <optgroup key={group.key} label={`Other · ${group.label}`}>{group.boards.map(b => <option key={b.data.projectId} value={`board:${b.data.projectId}`}>{b.data.title}</option>)}</optgroup>)}</select></label>}
+      {(view === 'treasury' || (view === 'product' && product)) && <div className="workspace-task-search"><TaskSearch index={taskIndex} query={query} setQuery={setQuery} open={openSearchResult} globalOnly/></div>}
       {session?.isAdmin && view !== 'treasury' && <CreateProduct actor={api.current} refresh={refresh}/>}
       {error && <div role="alert" className="error refresh-error">{error}<button onClick={refresh}>Try again</button></div>}
       {view === 'treasury' ? <Suspense fallback={<p role="status">Loading Cycle manager…</p>}><TreasuryPage actor={api.current} principal={session?.principal}/></Suspense> : view === 'product' && product ? <ProductOverview key={product.id} product={product} boards={boards} canManage={session?.isAdmin || managedProducts.includes(product.id)} isAdmin={session?.isAdmin} actor={api.current} refresh={refresh} onSelect={select} now={now}/> : board ? <>
@@ -287,15 +302,15 @@ function App() {
           <PriorityPanel priority={priority} board={board} filterId={filterItem?.id ?? null} onToggleFilter={toggleFilter}/>
         </div>
         {(stale(board.publishedAt) || stale(board.data.sourceUpdatedAt)) && <div className="stale-banner"><Clock3 size={17}/> {stale(board.publishedAt) ? 'This snapshot is over a day old. Your lead may have newer information.' : 'The source board has not changed in over a day. Recent publishing does not mean recent work.'}</div>}
-        <div className="toolbar"><span className="immersive-title">{board.data.title}</span><label className="search"><Search size={18}/><input aria-label="Search tasks" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search tasks…"/>{query && <button aria-label="Clear search" onClick={() => setQuery('')}><X size={15}/></button>}</label>{filterItem && <span className="priority-filter-chip" role="group" aria-label="Active sub-project filter"><span className="priority-filter-chip-label" title={filterItem.title}>Sub-project: <strong>{filterItem.title}</strong></span><button type="button" onClick={() => setPriorityFilter(null)}><X size={13}/>Clear filter</button></span>}<label className="toggle-label"><input type="checkbox" checked={blockedOnly} onChange={e => setBlockedOnly(e.target.checked)}/><span className="switch"/>Blocked only</label><div className="archive-controls"><button type="button" className="outline" aria-pressed={showArchives} onClick={() => { setShowArchives(value => !value); setBlockedOnly(false); }}>{showArchives ? `Active (${activeCount})` : `Archived (${projectArchives.length})`}</button></div>{filterEmptyMessage && <span className="priority-filter-empty" role="status">{filterEmptyMessage}</span>}<span className="task-total">{showArchives ? archivedFiltered.length : filtered.length} cards</span><div className="board-view-controls" role="group" aria-label="Board display controls"><div className="card-size-control" role="group" aria-label="Card size"><button type="button" aria-pressed={cardSize === 'comfortable'} onClick={() => setCardSize('comfortable')}>Comfortable</button><button type="button" aria-pressed={cardSize === 'compact'} onClick={() => setCardSize('compact')}>Compact</button></div><button type="button" className="outline board-view-toggle" aria-pressed={fullBoard} onClick={() => setFullBoard(value => !value)}>{fullBoard ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}<span>{fullBoard ? 'Exit full board' : 'Full board'}</span></button></div></div>
+        <div className="toolbar"><span className="immersive-title">{board.data.title}</span><TaskSearch index={taskIndex} query={query} setQuery={setQuery} open={openSearchResult}/>{filterItem && <span className="priority-filter-chip" role="group" aria-label="Active sub-project filter"><span className="priority-filter-chip-label" title={filterItem.title}>Sub-project: <strong>{filterItem.title}</strong></span><button type="button" onClick={() => setPriorityFilter(null)}><X size={13}/>Clear filter</button></span>}<label className="toggle-label"><input type="checkbox" checked={blockedOnly} onChange={e => setBlockedOnly(e.target.checked)}/><span className="switch"/>Blocked only</label><div className="archive-controls"><button type="button" className="outline" aria-pressed={showArchives} onClick={() => { setShowArchives(value => !value); setBlockedOnly(false); }}>{showArchives ? `Active (${activeCount})` : `Archived (${projectArchives.length})`}</button></div>{filterEmptyMessage && <span className="priority-filter-empty" role="status">{filterEmptyMessage}</span>}<span className="task-total">{showArchives ? archivedFiltered.length : filtered.length} cards</span><div className="board-view-controls" role="group" aria-label="Board display controls"><div className="card-size-control" role="group" aria-label="Card size"><button type="button" aria-pressed={cardSize === 'comfortable'} onClick={() => setCardSize('comfortable')}>Comfortable</button><button type="button" aria-pressed={cardSize === 'compact'} onClick={() => setCardSize('compact')}>Compact</button></div><button type="button" className="outline board-view-toggle" aria-pressed={fullBoard} onClick={() => setFullBoard(value => !value)}>{fullBoard ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}<span>{fullBoard ? 'Exit full board' : 'Full board'}</span></button></div></div>
         <div className="board" aria-label={`${board.data.title} ${showArchives ? 'archived cards' : 'Kanban board'}`}>{(showArchives ? ['Archived'] : displayColumns).map((column, index) => {
           const cards = showArchives ? archivedFiltered.map(entry => entry.card) : filtered.filter(c => cardInColumn(board.data.projectId, c.state, column));
           return <section className={`column tone-${index % 6}`} key={column} aria-label={column}><div className="column-heading"><span className="column-dot"/><h2>{displayState(column)}</h2><span className="count">{cards.length}</span></div><div className="card-stack">{cards.map(c => {
-            const openCard = event => { opener.current = event.currentTarget.closest('.task-card')?.querySelector('.card-open') || event.currentTarget; setCard(c); };
+            const openCard = event => { opener.current = event.currentTarget.closest('.task-card')?.querySelector('.card-more') || event.currentTarget; setCard(c); };
             const linkedPriorities = prioritiesForCard(priority, board, c.id);
             return <article className="task-card" key={c.id} onClick={openCard}>
               {(c.blocked || c.state.toLowerCase() === 'blocked') && <div className="blocked-ribbon"><AlertTriangle size={14}/>Blocked</div>}
-              <div className="card-body"><button className="card-open card-id" onClick={event => { event.stopPropagation(); openCard(event); }} aria-label={`Open ${c.id}: ${c.title}`}>{c.id}</button>
+              <div className="card-body"><TaskIdentity id={boardTaskIds?.get(c.id)} sourceId={c.id}/>
                 <h3><ExplainedText text={c.title} definitions={definitionsFor(glossary, c.id)} onExplain={explainTerm}/></h3>
                 <div className="card-footer"><div className="priority-card-badges" aria-label="Linked sub-project priority ranks" onClick={event => event.stopPropagation()}>
                   {linkedPriorities.length ? linkedPriorities.map(item => <PriorityCardBadge key={item.id} rank={item.rank} title={item.title} itemId={item.id} active={filterItem?.id === item.id} onToggle={toggleFilter}/>) : <PriorityCardBadge/>}
@@ -307,7 +322,7 @@ function App() {
         <footer className="source-footer"><Clock3 size={16}/><span>Source changed {age(board.data.sourceUpdatedAt, now)}<span className="footer-sep">·</span>Snapshot published {age(board.publishedAt, now)}</span><span className="revision" title={board.data.sourceRevision}>Revision {board.revision.toString()}</span></footer>
       </> : !error && <div className="empty-workspace"><Folder size={36}/><h1>{busy ? 'Loading your boards…' : 'Your workspace is ready.'}</h1><p>{busy ? 'Fetching the latest published snapshots.' : 'Project boards will appear here when a lead publishes the first snapshot.'}</p><button className="outline" disabled={busy} onClick={refresh}><RefreshCw size={16}/>Refresh boards</button></div>}
     </main>
-    {card && board && <div className="drawer-backdrop" onClick={() => setCard(null)}><section role="dialog" aria-modal="true" aria-labelledby="detail-title" className="drawer" inert={Boolean(term)} onClick={e => e.stopPropagation()}><button ref={closeButton} className="close-drawer" aria-label="Close task details" onClick={() => setCard(null)}><X size={22}/></button><span className="card-id">{card.id}</span><h2 id="detail-title"><ExplainedText text={card.title} definitions={cardDefinitions} onExplain={explainTerm}/></h2><div className="detail-meta"><span className="state-tag">{displayState(card.state)}</span><span className="lead"><Avatar name={card.owner}/>{card.owner}</span></div>{card.blocked && <div className="stale-banner"><AlertTriangle size={16}/>This card is blocked.</div>}<h3>Evidence & next action</h3><p className="description"><ExplainedText text={card.description || 'No additional detail was published.'} definitions={cardDefinitions} onExplain={explainTerm}/></p>{card.evidence.length > 0 && <><h3>References</h3><div className="references">{card.evidence.filter(link => { try { return new URL(link.url).protocol === 'https:'; } catch { return false; } }).map((link, i) => <a key={i} href={link.url} target="_blank" rel="noopener noreferrer">{link.title || 'View reference'}<ExternalLink size={15}/></a>)}</div></>}<div className="detail-source"><LockKeyhole size={15}/><p>Mirrored from the lead’s board. A completed card reflects its stated scope; see the evidence for what was verified.</p></div>{managedProjects.includes(board.data.projectId) && (showArchives ? <button className="outline archive-action" disabled={busy || !canRestoreSelected} onClick={() => selectedArchive && restoreTask(selectedArchive)}>{busy ? 'Working…' : 'Restore card to active board'}</button> : isCompleted(card.state) && <button className="outline archive-action" disabled={busy} onClick={() => archiveTask(card)}>{busy ? 'Working…' : 'Archive card'}</button>)}{showArchives && selectedArchive && <><p className="archive-meta">{selectedArchive.manual ? 'Manually archived' : `Completed ${date(selectedArchive.completedAt)}`} · Available since {date(selectedArchive.manual ? selectedArchive.archivedAt : selectedArchive.completedAt + 72n * 60n * 60n * 1000000000n)}</p>{!canRestoreSelected && <p className="archive-meta">This card is no longer on the current source board, so it remains in history and cannot be restored here.</p>}</>}<dl className="detail-provenance"><dt>Source changed</dt><dd>{date(board.data.sourceUpdatedAt)}</dd><dt>Published</dt><dd>{date(board.publishedAt)}</dd><dt>Source revision</dt><dd className="hash">{board.data.sourceRevision}</dd></dl></section></div>}
+    {card && board && <div className="drawer-backdrop" onClick={() => setCard(null)}><section role="dialog" aria-modal="true" aria-labelledby="detail-title" className="drawer" inert={Boolean(term)} onClick={e => e.stopPropagation()}><button ref={closeButton} className="close-drawer" aria-label="Close task details" onClick={() => setCard(null)}><X size={22}/></button><TaskIdentity id={boardTaskIds?.get(card.id)} sourceId={card.id}/><h2 id="detail-title"><ExplainedText text={card.title} definitions={cardDefinitions} onExplain={explainTerm}/></h2><div className="detail-meta"><span className="state-tag">{displayState(card.state)}</span><span className="lead"><Avatar name={card.owner}/>{card.owner}</span></div>{card.blocked && <div className="stale-banner"><AlertTriangle size={16}/>This card is blocked.</div>}<h3>Evidence & next action</h3><p className="description"><ExplainedText text={card.description || 'No additional detail was published.'} definitions={cardDefinitions} onExplain={explainTerm}/></p>{card.evidence.length > 0 && <><h3>References</h3><div className="references">{card.evidence.filter(link => { try { return new URL(link.url).protocol === 'https:'; } catch { return false; } }).map((link, i) => <a key={i} href={link.url} target="_blank" rel="noopener noreferrer">{link.title || 'View reference'}<ExternalLink size={15}/></a>)}</div></>}<div className="detail-source"><LockKeyhole size={15}/><p>Mirrored from the lead’s board. A completed card reflects its stated scope; see the evidence for what was verified.</p></div>{managedProjects.includes(board.data.projectId) && (showArchives ? <button className="outline archive-action" disabled={busy || !canRestoreSelected} onClick={() => selectedArchive && restoreTask(selectedArchive)}>{busy ? 'Working…' : 'Restore card to active board'}</button> : isCompleted(card.state) && <button className="outline archive-action" disabled={busy} onClick={() => archiveTask(card)}>{busy ? 'Working…' : 'Archive card'}</button>)}{showArchives && selectedArchive && <><p className="archive-meta">{selectedArchive.manual ? 'Manually archived' : `Completed ${date(selectedArchive.completedAt)}`} · Available since {date(selectedArchive.manual ? selectedArchive.archivedAt : selectedArchive.completedAt + 72n * 60n * 60n * 1000000000n)}</p>{!canRestoreSelected && <p className="archive-meta">This card is no longer on the current source board, so it remains in history and cannot be restored here.</p>}</>}<dl className="detail-provenance"><dt>Source card ID</dt><dd>{card.id}</dd><dt>Source changed</dt><dd>{date(board.data.sourceUpdatedAt)}</dd><dt>Published</dt><dd>{date(board.publishedAt)}</dd><dt>Source revision</dt><dd className="hash">{board.data.sourceRevision}</dd></dl></section></div>}
     {term && <TermDialog term={term} onClose={closeTerm} trigger={termTrigger.current}/>}
   </div>;
 }

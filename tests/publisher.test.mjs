@@ -685,11 +685,17 @@ test('priority-only update is published in source order, while dry-run only quer
     ] };
     await writeFile(priorityPath, JSON.stringify(priorities));
     let currentBoard;
+    let currentPriorities = [];
     const calls = [];
     const icpCall = async (_config, method, args, options) => {
       calls.push({ method, args, options });
       if (method === 'listBoards') return [currentBoard];
-      if (method === 'listPriorities') return [];
+      if (method === 'listPriorities') return currentPriorities;
+      if (method === 'publishWithPriorities') {
+        currentBoard = { data: snapshot, revision: 4 };
+        currentPriorities = [{ projectId: snapshot.projectId, data: { ...priorities, sourceRevision: snapshot.sourceRevision } }];
+        return 4;
+      }
       if (method === 'publish') return {};
       if (method === 'publishPriorities') return { result: 'ok' };
       return {};
@@ -709,6 +715,11 @@ test('priority-only update is published in source order, while dry-run only quer
     assert.ok(calls[2].args.indexOf('id = "B"') < calls[2].args.indexOf('id = "A"'));
     assert.equal(calls[2].options.query, false);
 
+    calls.length = 0;
+    currentBoard = { data: { ...snapshot, sourceRevision: 'older' }, revision: 3 };
+    await runPublisher({ configPath, publish: true, logger: { log() {} }, icpCall });
+    assert.deepEqual(calls.map(({ method }) => method), ['listBoards', 'publishWithPriorities', 'listBoards', 'listPriorities']);
+    assert.ok(calls[1].args.includes('cardIds = vec { "EX-1" }'));
     calls.length = 0;
     delete manifest.priorityPath;
     await writeFile(configPath, JSON.stringify(manifest));
