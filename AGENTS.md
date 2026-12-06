@@ -12,6 +12,10 @@ Lookout is a private, read-only mirror of the project boards agents already use.
 
 When a referenced document is needed, read it before acting. If reading this file through its raw URL, fetch the linked documents from `https://raw.githubusercontent.com/RobRipley/lookout/main/` using their repository-relative paths. Do not mistake an unavailable link for instructions you have already read.
 
+## When a user pastes a task ID
+
+Treat a bare Lookout ID as a request to read that card. Search the exact ID in the signed-in workspace from any board or product overview, or run `node scripts/find-task.mjs TASK-ID AUTHORIZED-ICP-IDENTITY` from this deployment checkout. The command uses the existing mainnet mapping and read access. It returns matching active and archived cards, including exact legacy source ID matches. Choose the board with the user if the source ID is ambiguous. Report the permanent ID, board, title, owner, current status, blocker and next action from the latest published evidence. Mention a stale snapshot when relevant. A bare ID requests lookup only.
+
 ## Implementation notes
 
 - Frontend: React/Vite under `src/`. Backend: persistent Motoko in `backend/main.mo`, with `backend/backend.did` and `src/idl.js`. Publishing CLI: `scripts/publisher.mjs`.
