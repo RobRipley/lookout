@@ -6,6 +6,11 @@ type Topup =
    state: text;
    target: principal;
  };
+type TaskId =
+ record {
+   cardId: text;
+   taskId: text;
+ };
 type Target =
  record {
    id: principal;
@@ -207,6 +212,8 @@ type Backend =
    listPriorities: () -> (vec PriorityList) query;
    listProducts: () -> (vec Product) query;
    listProjectInfo: () -> (vec ProjectInfo) query;
+   listTaskIds: (projectId: text, offset: nat, limit: nat) ->
+    (vec TaskId) query;
    publish: (input: SnapshotInput, expectedRevision: nat) -> (nat);
    publishCompletionMetadata: (projectId: text, sourceRevision: text,
     entries: vec CompletionEntry) -> ();
@@ -218,6 +225,8 @@ type Backend =
    publishProductPriorities: (id: text, items: vec ProductPriorityItem,
     expectedRevision: nat) -> (nat);
    publishProjectInfo: (projectId: text, input: ProjectInfoInput) -> ();
+   publishWithPriorities: (input: SnapshotInput, expectedRevision: nat,
+    sidecar: PriorityInput) -> (nat);
    redeemInvite: (secret: text) -> ();
    refreshCycleBalances: () -> ();
    restoreCard: (projectId: text, cardId: text, completedAt: int,
@@ -230,6 +239,8 @@ type Backend =
    setPublisher: (projectId: text, publisher: principal, enabled: bool) -> ();
    setTreasuryOperator: (operator: principal, enabled: bool) -> ();
    setViewer: (viewer: principal, enabled: bool) -> ();
+   transferTaskId: (fromProject: text, fromSource: text, toProject: text,
+    toSource: text, expectedTaskId: text) -> ();
    treasuryBalances: () -> (Balances);
    treasuryOperatorStatus: (operator: principal) -> (bool) query;
    treasuryOverview: () -> (Overview) query;

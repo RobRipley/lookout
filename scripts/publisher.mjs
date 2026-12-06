@@ -791,8 +791,10 @@ export async function runPublisher({ configPath, publish = false, prioritiesOnly
   if (boardNoop) {
     logger.log(`Board ${snapshot.projectId} already has this source revision; skipping board publish.`);
   } else {
-    const args = `(${candidText(snapshot)}, ${expectedRevision})\n`;
-    boardResponse = await icpCall(config, 'publish', args, { query: false });
+    const method = priorities ? 'publishWithPriorities' : 'publish';
+    const fields = [candidText(snapshot), expectedRevision.toString()];
+    if (priorities) fields.push(candidText(priorities));
+    boardResponse = await icpCall(config, method, `(${fields.join(', ')})\n`, { query: false });
     logger.log(`Published board ${snapshot.projectId}; backend revision ${String(boardResponse?.revision ?? boardResponse?.result ?? boardResponse)}.`);
   }
   let presentationResponse = null;
@@ -831,6 +833,7 @@ export async function runPublisher({ configPath, publish = false, prioritiesOnly
     const currentList = await icpCall(config, 'listPriorities', '()\n', { query: true });
     const current = currentList.find((item) => item.projectId === snapshot.projectId) ?? null;
     priorityNoop = isPriorityNoop(current, priorities);
+    if (!boardNoop && !priorityNoop) throw new Error('Board and priority readback changed after publication. Run a fresh dry-run to reconcile.');
     if (!priorityNoop) {
       priorityResponse = await icpCall(config, 'publishPriorities', priorityCandidText(snapshot.projectId, priorities), { query: false });
       logger.log(`Published priorities for ${snapshot.projectId} at source revision ${snapshot.sourceRevision}.`);

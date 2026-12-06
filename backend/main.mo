@@ -1,5 +1,7 @@
 import Array "mo:core/Array";
 import Char "mo:core/Char";
+import Map "mo:core/Map";
+import List "mo:core/List";
 import Cycles "mo:core/Cycles";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
@@ -113,6 +115,15 @@ persistent actor class Backend(recoveryAdmin : Principal, inviteSecret : Text) =
   var plainSummaries : [PlainSummary] = [];
   var projectInfo : [ProjectInfo] = [];
   var priorities : [PriorityList] = [];
+  type TaskId = { cardId : Text; taskId : Text };
+  type TaskRegistry = { bySource : Map.Map<Text, Nat>; ordered : List.List<TaskId> };
+  let taskRegistries = Map.empty<Text, TaskRegistry>();
+  let scopeCodes = Map.empty<Text, Text>();
+  let reservedCodes = Map.empty<Text, Bool>();
+  let taskSequences = Map.empty<Text, Nat>();
+  type TaskMove = { taskId : Text; fromProject : Text; fromSource : Text; toProject : Text; toSource : Text; at : Int; by : Principal };
+  let taskMoves = List.empty<TaskMove>();
+  var taskIdsMigrated = false;
   var inviteDigest : Blob = Sha256.fromBlob(#sha256, inviteSecret.encodeUtf8());
   var inviteAvailable : Bool = true;
 
@@ -597,6 +608,173 @@ persistent actor class Backend(recoveryAdmin : Principal, inviteSecret : Text) =
     }
   };
 
+  // ASCII mnemonics are short enough to dictate. Titles only seed codes;
+  // stable scope keys reserve them permanently, including on name collisions.
+  func words(name : Text) : [Text] {
+    let parts = name.toUpper().split(#predicate(func(c) {
+      let n = c.toNat32();
+      not ((n >= 65 and n <= 90) or (n >= 48 and n <= 57))
+    }));
+    Array.fromIter<Text>(parts).filter(func(t) { t != "" })
+  };
+
+  func shorthand(parts : [Text], limit : Nat) : Text {
+    if (parts.size() == 0) return "X";
+    if (parts.size() == 1) {
+      return Text.fromArray(Text.toArray(parts[0]).sliceToArray(0, limit));
+    };
+    if (parts[0] == "SEASON" and parts[1].toArray().all(Char.isDigit)) {
+      return "S" # Text.fromArray(parts[1].toArray().sliceToArray(0, 4));
+    };
+    var result = "";
+    for (word in parts.vals()) {
+      if (result.size() < limit) result #= Text.fromChar(word.toArray()[0]);
+    };
+    result
+  };
+
+  func reserveCode(namespace : Text, key : Text, wanted : Text) : Text {
+    let identity = namespace # "/" # key;
+    switch (Map.get(scopeCodes, Text.compare, identity)) { case (?code) return code; case null {} };
+    var code = wanted;
+    var suffix = 1;
+    while (Map.containsKey(reservedCodes, Text.compare, namespace # "/" # code)) {
+      suffix += 1;
+      code := wanted # Nat.toText(suffix);
+    };
+    Map.add(reservedCodes, Text.compare, namespace # "/" # code, true);
+    Map.add(scopeCodes, Text.compare, identity, code);
+    code
+  };
+
+  func boardPrefix(input : SnapshotInput) : Text {
+    var productCode = "SOLO";
+    var productWords : [Text] = [];
+    for (product in products.vals()) {
+      if (hasColumn(product.data.projectIds, input.projectId)) {
+        productWords := words(product.data.title);
+        let meaningful = productWords.filter(func(w) { w != "PROTOCOL" });
+        let wanted = shorthand(meaningful, 4);
+        productCode := reserveCode("product", product.id, if (wanted == "SOLO") "PROD" else wanted);
+      };
+    };
+    let parts = words(input.title);
+    let specific = parts.filter(func(w) { not hasColumn(productWords, w) });
+    let boardCode = reserveCode("board:" # productCode, input.projectId, shorthand(if (specific.size() > 0) specific else parts, 3));
+    productCode # "-" # boardCode
+  };
+
+  func registry(projectId : Text) : TaskRegistry {
+    switch (Map.get(taskRegistries, Text.compare, projectId)) {
+      case (?r) r;
+      case null {
+        let r : TaskRegistry = { bySource = Map.empty(); ordered = List.empty() };
+        Map.add(taskRegistries, Text.compare, projectId, r);
+        r
+      };
+    }
+  };
+
+  func issueId(r : TaskRegistry, cardId : Text, prefix : Text) {
+    if (Map.containsKey(r.bySource, Text.compare, cardId)) return;
+    let sequence = switch (Map.get(taskSequences, Text.compare, prefix)) { case (?last) last + 1; case null 1 };
+    let taskId = prefix # "-" # Nat.toText(sequence);
+    Map.add(taskSequences, Text.compare, prefix, sequence);
+    Map.add(r.bySource, Text.compare, cardId, List.size(r.ordered));
+    List.add(r.ordered, { cardId; taskId });
+  };
+
+  func assignTaskIds(input : SnapshotInput, sidecar : ?PriorityInput) {
+    let r = registry(input.projectId);
+    let prefix = boardPrefix(input);
+    let associations = Map.empty<Text, Text>();
+    switch (sidecar) {
+      case (?data) {
+        if (data.sourceRevision == input.sourceRevision) {
+          for (item in data.items.vals()) {
+            let wanted = shorthand(words(item.title), 4);
+            let code = reserveCode("sub:" # prefix, item.id, if (wanted == "GEN") "GRP" else wanted);
+            for (cardId in item.cardIds.vals()) {
+              if (not Map.containsKey(associations, Text.compare, cardId)) {
+                Map.add(associations, Text.compare, cardId, code);
+              };
+            };
+          };
+        };
+      };
+      case null {};
+    };
+    for (card in input.cards.vals()) {
+      let sub = switch (Map.get(associations, Text.compare, card.id)) { case (?code) code; case null "GEN" };
+      issueId(r, card.id, prefix # "-" # sub);
+    };
+  };
+
+  system func postupgrade() {
+    if (not taskIdsMigrated) {
+      for (snapshot in snapshots.vals()) {
+        let input = snapshot.data;
+        assignTaskIds(input, switch (findPriority(input.projectId)) { case (?p) ?p.data; case null null });
+        let r = registry(input.projectId);
+        let fallback = boardPrefix(input) # "-GEN";
+        for (entry in archives.vals()) {
+          if (entry.projectId == input.projectId) issueId(r, entry.cardId, fallback);
+        };
+      };
+      taskIdsMigrated := true;
+    };
+  };
+
+  public shared query ({ caller }) func listTaskIds(projectId : Text, offset : Nat, limit : Nat) : async [TaskId] {
+    requireAuthenticated(caller);
+    if (not canReadProject(caller, projectId)) fail("board read access required");
+    if (limit == 0 or limit > 500) fail("task ID page limit must be between 1 and 500");
+    switch (Map.get(taskRegistries, Text.compare, projectId)) {
+      case null [];
+      case (?r) List.sliceToArray(r.ordered, offset, Nat.min(offset + limit, List.size(r.ordered)));
+    }
+  };
+
+  // A source ID is local to a board. Only an explicit handoff may move a
+  // task across those namespaces. The destination is bound before its next
+  // publish, so an issued ID is never overwritten. No awaits inside the move.
+  public shared ({ caller }) func transferTaskId(fromProject : Text, fromSource : Text, toProject : Text, toSource : Text, expectedTaskId : Text) : async () {
+    requireAdmin(caller);
+    if (fromProject == toProject and fromSource == toSource) fail("source and destination must differ");
+    if (toSource.size() == 0 or toSource.size() > 128) fail("invalid destination card id");
+    let source = switch (findSnapshot(fromProject)) { case (?s) s; case null fail("unknown source board") };
+    if (findSnapshot(toProject) == null) fail("unknown destination board");
+    if (containsCard(source.data.cards, fromSource)) fail("source card still on board");
+    for (entry in archives.vals()) {
+      if (entry.projectId == fromProject and entry.cardId == fromSource and entry.active and not entry.restored) {
+        fail("source card has an active archive record");
+      };
+    };
+    let origin = registry(fromProject);
+    let destination = registry(toProject);
+    let fromIndex = Map.get(origin.bySource, Text.compare, fromSource);
+    switch (Map.get(destination.bySource, Text.compare, toSource)) {
+      case (?i) {
+        if (fromIndex == null and List.at(destination.ordered, i).taskId == expectedTaskId) return;
+        fail("destination already has a task ID");
+      };
+      case null {};
+    };
+    let index = switch (fromIndex) { case (?i) i; case null fail("unknown source task ID") };
+    if (List.at(origin.ordered, index).taskId != expectedTaskId) fail("source task ID changed");
+
+    // Swap-remove in O(1); the permanent move record below captures lineage.
+    let last = switch (List.removeLast(origin.ordered)) { case (?v) v; case null fail("task registry empty") };
+    if (index < List.size(origin.ordered)) {
+      List.put(origin.ordered, index, last);
+      Map.add(origin.bySource, Text.compare, last.cardId, index);
+    };
+    Map.remove(origin.bySource, Text.compare, fromSource);
+    Map.add(destination.bySource, Text.compare, toSource, List.size(destination.ordered));
+    List.add(destination.ordered, { cardId = toSource; taskId = expectedTaskId });
+    List.add(taskMoves, { taskId = expectedTaskId; fromProject; fromSource; toProject; toSource; at = Time.now(); by = caller });
+  };
+
   public shared query ({ caller }) func listBoards() : async [Snapshot] {
     requireAuthenticated(caller);
     if (not hasReadAccess(caller)) fail("board read access required");
@@ -729,6 +907,10 @@ persistent actor class Backend(recoveryAdmin : Principal, inviteSecret : Text) =
   public shared ({ caller }) func publishPriorities(projectId : Text, input : PriorityInput) : async () {
     requireAuthenticated(caller);
     if (not isAdmin(caller) and not isPublisher(caller, projectId)) fail("publisher access required");
+    savePriorities(caller, projectId, input);
+  };
+
+  func savePriorities(caller : Principal, projectId : Text, input : PriorityInput) {
     let current = switch (findSnapshot(projectId)) { case (?snapshot) snapshot; case null fail("board snapshot does not exist") };
     validatePriorities(input, current);
     switch (findPriority(projectId)) { case (?existing) { if (existing.data == input) return }; case null {} };
@@ -809,8 +991,37 @@ persistent actor class Backend(recoveryAdmin : Principal, inviteSecret : Text) =
   public shared ({ caller }) func publish(input : SnapshotInput, expectedRevision : Nat) : async Nat {
     requireAuthenticated(caller);
     if (not isAdmin(caller) and not isPublisher(caller, input.projectId)) fail("publisher access required");
-    validate(input);
+    let revision = saveBoard(caller, input, expectedRevision);
+    assignTaskIds(input, switch (findPriority(input.projectId)) { case (?p) ?p.data; case null null });
+    revision
+  };
 
+  public shared ({ caller }) func publishWithPriorities(input : SnapshotInput, expectedRevision : Nat, sidecar : PriorityInput) : async Nat {
+    requireAuthenticated(caller);
+    if (not isAdmin(caller) and not isPublisher(caller, input.projectId)) fail("publisher access required");
+    switch (findSnapshot(input.projectId)) {
+      case (?current) {
+        if (expectedRevision != current.revision) {
+          let prior = findPriority(input.projectId);
+          switch (prior) {
+            case (?p) {
+              if (equalData(current.data, input) and p.data == sidecar) return current.revision;
+            };
+            case null {};
+          };
+          fail("revision conflict");
+        };
+      };
+      case null {};
+    };
+    let revision = saveBoard(caller, input, expectedRevision);
+    savePriorities(caller, input.projectId, sidecar);
+    assignTaskIds(input, ?sidecar);
+    revision
+  };
+
+  func saveBoard(caller : Principal, input : SnapshotInput, expectedRevision : Nat) : Nat {
+    validate(input);
     let current = findSnapshot(input.projectId);
     switch (current) {
       case (?snapshot) {

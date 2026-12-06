@@ -30,6 +30,7 @@ const writerKey=Ed25519KeyIdentity.generate(), otherKey=Ed25519KeyIdentity.gener
 const writer=await actor(writerKey), other=await actor(otherKey), owner=await actor(ownerKey);
 const wp=writerKey.getPrincipal().toText(),op=ownerKey.getPrincipal().toText();
 await rejects(()=>guest.listBoards(),/anonymous/);
+await rejects(()=>guest.listTaskIds('alpha',0n,10n),/anonymous/);
 await rejects(()=>other.listBoards(),/read access/);
 await rejects(()=>guest.listPresentations(),/anonymous/);
 await rejects(()=>guest.listPlainSummaries(),/anonymous/);
@@ -46,6 +47,12 @@ admin('setPublisher',`("alpha", principal "${wp}", true)`);
 const sample={projectId:'alpha',title:'Integration board',lead:'Writer',columns:['Ready','Done'],cards:[{id:'A-1',title:'Test exact behavior',description:'Synthetic test only',state:'Ready',owner:'Writer',blocked:false,evidence:[]}],sourceRevision:'a'.repeat(64),sourceUpdatedAt:BigInt(Date.now())*1000000n};
 assert.equal(await writer.publish(sample,0n),1n);checks++;
 assert.equal(await writer.publish(sample,0n),1n);checks++;
+const firstIdPage = await writer.listTaskIds('alpha',0n,500n);
+assert.equal(firstIdPage.length, 1);
+assert.equal(firstIdPage[0].cardId, 'A-1');
+assert.match(firstIdPage[0].taskId, /-GEN-1$/);
+await rejects(()=>writer.listTaskIds('beta',0n,500n),/read access/);
+await rejects(()=>other.listTaskIds('alpha',0n,500n),/read access/);
 const presentation={summary:'This board tracks the alpha project.',glossary:[{term:'CAS',definition:'A write succeeds only when it names the current revision.',cardId:['A-1']},{term:'Ready',definition:'The card is ready for review.',cardId:[]}],sourceRevision:sample.sourceRevision};
 await writer.publishPresentation('alpha',presentation);checks++;
 let listedPresentations=await writer.listPresentations();
@@ -256,6 +263,10 @@ assert.deepEqual((await other.listProducts())[0].items.map(item=>item.projectId)
 await owner.setProductManager('suite',otherKey.getPrincipal(),false);
 await rejects(()=>other.listBoards(),/read access/);
 await rejects(()=>other.publishProductOverview('suite','Revoked',4n),/product manager/);
+const alphaTaskIds = await owner.listTaskIds('alpha',0n,500n);
+assert.equal(alphaTaskIds.find(row=>row.cardId==='A-1').taskId, firstIdPage[0].taskId);
+const betaTaskIds = await owner.listTaskIds('beta',0n,500n);
+assert.notEqual(betaTaskIds[0].taskId, firstIdPage[0].taskId);
 await owner.setPublisher('alpha',writerKey.getPrincipal(),false);
 // Recovery-admin revocation also clears product manager grants.
 await owner.setProductManager('suite',ownerKey.getPrincipal(),true);

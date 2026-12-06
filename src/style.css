@@ -130,3 +130,19 @@
 .treasury-panel li { margin: 6px 0; }
 [data-theme="dark"] .treasury-panel, [data-theme="dark"] .treasury-form input { border-color: #344257; }
 [data-theme="dark"] .treasury-form input { background: #17212f; color: inherit; }
+
+.task-id-group{display:flex;align-items:center;flex-wrap:wrap;gap:4px;max-width:100%}
+.task-id-copy{display:inline-flex;align-items:center;gap:5px;padding:2px 0;border:0;background:transparent;max-width:100%;text-align:left;user-select:text}
+.task-id-copy:hover{color:inherit}
+.copy-feedback{font-size:11px}
+.task-search{position:relative}
+.task-matches{position:absolute;top:calc(100% + 5px);left:0;width:min(360px,85vw);max-height:42vh;overflow:auto;z-index:48;background:#fff;color:#283747;border:1px solid #dce2e9;box-shadow:0 5px 16px #0002;border-radius:6px}
+.task-matches-heading{padding:8px 10px;font-size:11px}
+.search .task-matches button{display:block;width:100%;padding:8px 10px;color:inherit;text-align:left;border-top:1px solid #dce2e9;font-size:13px}
+.task-matches button:hover,.task-matches button:focus-visible{background:#edf2fa}
+.task-matches small{display:block;margin-top:4px}
+[data-theme="dark"] .task-matches{color:#d9e4f2;background:#182230;border-color:#344257}
+[data-theme="dark"] .task-matches button{border-color:#344257}
+[data-theme="dark"] .task-matches button:hover,[data-theme="dark"] .task-matches button:focus-visible{background:#26364b}
+.workspace-task-search{margin-bottom:12px}
+.workspace-task-search .search{width:min(330px,100%)}
